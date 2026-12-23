@@ -46,11 +46,14 @@ flowchart TD
     C --> D[PostgreSQL Database]
     D --> E[QR Job Queue]
     E --> F[Background Worker]
+    F --> D
     F --> G[QR Code Generation]
     G --> H[Private Image Storage]
     F --> I[Job Status and Audit Records]
     I --> D
     B --> J[QR Status and Retrieval]
+    J --> D
+    J --> H
 ```
 
 ## Database Entities
@@ -90,27 +93,28 @@ flowchart TD
 
 ### Accessibility
 
-- Semantic form labels.
-- Keyboard navigation.
-- Visible focus indicators.
-- Screen reader support.
+- Target WCAG 2.2 AA compliance (with manual keyboard and screen-reader testing, in addition to Lighthouse 100%).
+- Semantic form labels and ARIA attributes (`aria-live` / `role="status"` / `role="alert"`, `aria-busy`, `aria-invalid`, `aria-describedby`).
+- Keyboard navigation, visible focus indicators, and defined focus management on errors/completion.
+- Screen reader support, including meaningful `alt` text for QR images (ticket reference and status — never the raw token) and non-visual workflow clarification (`DEC-10`).
+- Accessible contrast ratios in the monochromatic palette (`>= 4.5:1` normal text, `>= 3:1` large text, controls, and focus indicators) and non-color state indicators (text labels + icons/shapes).
+- Respect `prefers-reduced-motion`, 200%–400% zoom reflow, minimum touch/click target sizes, and a clear white quiet zone around QR codes for scanning.
 - Accessible error and loading messages.
-- Lighthouse accessibility target of 100%.
 
 ### Security
 
 - Server-side input validation.
 - Context-appropriate output encoding to prevent XSS.
-- Parameterized SQL queries.
-- Authentication and authorization.
-- HTTPS communication.
-- Cryptographically secure QR tokens.
-- Private QR image storage.
-- No hardcoded credentials or sensitive personal information.
+- Parameterized SQL queries and least-privilege DB roles (`INSERT`-only on `audit_events`).
+- Authentication and event-level authorization (`DEC-05`: confirm JWT vs cookie sessions + CSRF).
+- HTTPS communication, PostgreSQL TLS (`sslmode=verify-full`), and standard HTTP security headers (`HSTS`, `CSP`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`).
+- Cryptographically secure QR tokens (encode only the opaque token inside QR images).
+- Private QR image storage with encryption at rest (SSE-KMS) and retention/deletion lifecycle (`DEC-05`, `DEC-06`).
+- No hardcoded credentials or sensitive personal information in `external_ref`, `actor_ref`, logs, or analytics.
 
 ### Telemetry
 
-The future implementation will simulate the following analytics event after a successful primary action:
+The future implementation will simulate the following analytics event after a successful primary action (never include PII, ticket IDs, or QR tokens; confirm dev/demo gating per `DEC-10`):
 
 [Analytics] User interacted with Ticket QR Code Generator Worker
 
@@ -151,6 +155,23 @@ This repository covers architectural planning, database schema design, ERD diagr
 Feature implementation and deployment are pending approval.
 
 PostgreSQL, private image storage, retry limits and token verification policies are proposed architectural decisions.
+
+## Open Client / Tech Lead Decisions Pending Approval
+
+| ID | Priority | Decision Required | Current Assumption |
+|---|---|---|---|
+| DEC-01 | P0 | Operator retry after terminal `failed` job and QR token rotation/reissue | One job per ticket forever (`qr_jobs.ticket_id UNIQUE`) |
+| DEC-02 | P0 | `tickets.external_ref` uniqueness scope | Globally unique across all events |
+| DEC-03 | P1 | Additional audit actions (`qr_retrieved`, `job_retried`, `lease_recovered`, `ticket_cancelled`, duplicate-request logging) | Four core actions only |
+| DEC-04 | P1 | Optional/required `eventId` gate scoping on verification and future redemption/check-in roadmap | No `eventId` filter; verification does not redeem |
+| DEC-05 | P1 | Auth mechanism (JWT vs cookie/CSRF), SSE-KMS & PNG retention policy, no-PII boundary | Unspecified identity mechanism |
+| DEC-06 | P1 | Orphan private-storage cleanup strategy | No cleanup queue table yet |
+| DEC-07 | P2 | Upstream ownership of `events`/`tickets` lifecycle and schedule mutability (`events.updated_at`) | Upstream-owned; out of scope for `/v1` API |
+| DEC-08 | P2 | App-enforced vs DB-enforced `qr_jobs.status = 'succeeded'` ↔ `qr_codes` coupling and `updated_at` triggers | Application transaction enforcement |
+| DEC-09 | P2 | Target PostgreSQL version, backend runtime, test runner (`Jest` vs `Vitest`), lease TTL, retry backoff, scale/SLA targets, and JSON body limit | Proposed defaults pending confirmation |
+| DEC-10 | P2 | Future web UI scope, WCAG 2.2 AA sign-off, QR non-visual workflow, and dev/demo telemetry gating | UI requirements documented without wireframes |
+| DEC-11 | P3 | Token hash algorithm/version discriminator on `qr_codes` | Fixed 32-byte SHA-256 |
+| DEC-12 | P3 | Additional v1 ticket statuses (`refunded`, `revoked`, `suspended`) and cancelled-after-succeeded precedence | `issued` and `cancelled` only |
 
 ## Author
 
